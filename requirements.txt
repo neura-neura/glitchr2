@@ -1,0 +1,4 @@
+numpy>=1.24
+opencv-python>=4.9
+PyQt6>=6.6
+soundcard>=0.4
