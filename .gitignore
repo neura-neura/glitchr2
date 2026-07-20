@@ -14,3 +14,8 @@ videos/
 *.wmv
 *.webm
 *.m4v
+node_modules/
+.vite/
+coverage/
+src-tauri/target/
+*.log

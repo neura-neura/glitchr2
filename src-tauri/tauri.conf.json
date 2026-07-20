@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Glitchr",
+  "version": "2.0.0",
+  "identifier": "com.neura.glitchr",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Glitchr",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1180,
+        "minHeight": 720,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' customprotocol: asset:; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "devCsp": "default-src 'self' customprotocol: asset:; connect-src ipc: http://ipc.localhost http://localhost:1420 http://localhost:1421 ws://localhost:1420 ws://localhost:1421; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": {
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../src/engine/classic/LICENSE": "licenses/dithering-studio-APACHE-2.0.txt",
+      "../src/engine/classic/NOTICE.md": "licenses/dithering-studio-NOTICE.md",
+      "THIRD_PARTY_RUST.html": "licenses/THIRD_PARTY_RUST.html",
+      "THIRD_PARTY_JAVASCRIPT.txt": "licenses/THIRD_PARTY_JAVASCRIPT.txt"
+    },
+    "shortDescription": "Realtime visual performance studio",
+    "longDescription": "Glitchr is a realtime, audio-reactive visual performance studio for VJs."
+  }
+}
