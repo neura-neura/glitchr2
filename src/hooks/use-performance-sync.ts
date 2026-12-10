@@ -14,7 +14,11 @@ const structuralMessage = (): StructuralBroadcastState => {
       deckB: state.deckB,
       output: state.output,
       audio: state.audio,
+      chaos: state.chaos,
       customPresets: state.customPresets,
+      subtitleSettings: state.subtitleSettings,
+      tracks: state.tracks,
+      activeDeck: state.activeDeck,
     },
   };
 };
@@ -28,17 +32,20 @@ const realtimeSnapshot = (): RealtimeBroadcastState => {
       visual: state.visual,
       overlay: state.overlay,
       audioMeter: state.audioMeter,
+      subtitleClock: state.subtitleClock,
+      chaos: state.chaos,
+      tracks: state.tracks,
+      activeDeck: state.activeDeck,
     },
   };
 };
 
 const structuralChanged = (state: ReturnType<typeof useAppStore.getState>, previous: ReturnType<typeof useAppStore.getState>) =>
   state.media !== previous.media ||
-  state.deckA !== previous.deckA ||
-  state.deckB !== previous.deckB ||
   state.output !== previous.output ||
   state.audio !== previous.audio ||
-  state.customPresets !== previous.customPresets;
+  state.customPresets !== previous.customPresets ||
+  state.subtitleSettings !== previous.subtitleSettings;
 
 export function usePerformanceSync(isOutput: boolean) {
   useEffect(() => {
@@ -50,7 +57,18 @@ export function usePerformanceSync(isOutput: boolean) {
     if (isOutput) {
       channel.onmessage = (event: MessageEvent<SyncMessage>) => {
         if (event.data.type === "structural-state" || event.data.type === "realtime-state") {
-          useAppStore.setState(event.data.payload);
+          const payload = event.data.payload;
+          // Track updates also carry playback controls. Keep the compatibility
+          // aliases current in the independent output window.
+          if (payload.tracks) {
+            useAppStore.setState({
+              ...payload,
+              deckA: payload.tracks.find((track) => track.id === "a")?.deck ?? useAppStore.getState().deckA,
+              deckB: payload.tracks.find((track) => track.id === "b")?.deck ?? useAppStore.getState().deckB,
+            });
+          } else {
+            useAppStore.setState(payload);
+          }
         }
       };
       channel.postMessage({ type: "request-state" } satisfies SyncMessage);
@@ -80,6 +98,10 @@ export function usePerformanceSync(isOutput: boolean) {
         if (state.visual !== previous.visual) pendingRealtime.visual = state.visual;
         if (state.overlay !== previous.overlay) pendingRealtime.overlay = state.overlay;
         if (state.audioMeter !== previous.audioMeter) pendingRealtime.audioMeter = state.audioMeter;
+        if (state.subtitleClock !== previous.subtitleClock) pendingRealtime.subtitleClock = state.subtitleClock;
+        if (state.chaos !== previous.chaos) pendingRealtime.chaos = state.chaos;
+        if (state.tracks !== previous.tracks) pendingRealtime.tracks = state.tracks;
+        if (state.activeDeck !== previous.activeDeck) pendingRealtime.activeDeck = state.activeDeck;
         if (Object.keys(pendingRealtime).length) scheduleRealtime();
       });
       publishStructural();

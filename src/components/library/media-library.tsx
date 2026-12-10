@@ -1,5 +1,6 @@
 import { Camera, Files, Film, FolderOpen, Image as ImageIcon, MonitorUp, Plus, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState, type DragEvent } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { chooseMediaFiles, chooseMediaFolder } from "@/lib/desktop";
@@ -19,55 +20,69 @@ export function MediaLibrary() {
   const [dragging, setDragging] = useState(false);
   const {
     media,
-    deckA,
-    deckB,
+    tracks,
     activeDeck,
-    replaceMedia,
     addMedia,
     removeMedia,
     clearMedia,
     assignMedia,
-    setActiveDeck,
     setStatus,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    media: state.media,
+    tracks: state.tracks,
+    activeDeck: state.activeDeck,
+    addMedia: state.addMedia,
+    removeMedia: state.removeMedia,
+    clearMedia: state.clearMedia,
+    assignMedia: state.assignMedia,
+    setStatus: state.setStatus,
+  })));
+  const activeTrack = tracks.find((track) => track.id === activeDeck) ?? tracks[0];
+  const trackName = activeTrack?.name ?? "Pista";
+  const trackMediaIds = activeTrack?.mediaIds ?? [];
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return query ? media.filter((item) => item.name.toLocaleLowerCase().includes(query)) : media;
-  }, [media, search]);
+    const trackMedia = media.filter((item) => trackMediaIds.includes(item.id));
+    return query ? trackMedia.filter((item) => item.name.toLocaleLowerCase().includes(query)) : trackMedia;
+  }, [media, search, trackMediaIds]);
 
   const importFolder = async () => {
+    if (!activeTrack) return;
     try {
       const items = await chooseMediaFolder();
       if (!items.length) return;
-      replaceMedia(items);
-      setStatus(`${items.length} fuentes cargadas desde carpeta`);
+      addMedia(items, activeTrack.id);
+      setStatus(`${items.length} fuentes cargadas en ${activeTrack.name}`);
     } catch (error) {
       setStatus(String(error));
     }
   };
 
   const importFiles = async () => {
+    if (!activeTrack) return;
     try {
       const items = await chooseMediaFiles();
       if (!items.length) return;
-      addMedia(items);
-      setStatus(`${items.length} clips añadidos`);
+      addMedia(items, activeTrack.id);
+      setStatus(`${items.length} clips añadidos a ${activeTrack.name}`);
     } catch (error) {
       setStatus(String(error));
     }
   };
 
   const addLiveSource = (kind: "camera" | "screen") => {
+    if (!activeTrack) return;
     const item: MediaItem = {
       id: `${kind}://default`,
       path: `${kind}://default`,
       name: kind === "camera" ? "Cámara en vivo" : "Captura de pantalla",
       kind,
     };
-    addMedia([item]);
-    assignMedia(activeDeck, item.id);
-    setStatus(`${item.name} → Deck ${activeDeck.toUpperCase()}`);
+    addMedia([item], activeTrack.id);
+    const canonical = useAppStore.getState().media.find((candidate) => candidate.path === item.path);
+    if (canonical) assignMedia(activeTrack.id, canonical.id);
+    setStatus(`${item.name} · ${activeTrack.name}`);
   };
 
   const onDrop = (event: DragEvent) => {
@@ -83,25 +98,26 @@ export function MediaLibrary() {
         sizeBytes: file.size,
         modifiedAt: file.lastModified,
       }));
-    if (items.length) addMedia(items);
+    if (items.length && activeTrack) addMedia(items, activeTrack.id);
   };
 
   return (
     <aside
-      className={cn("relative flex min-h-0 flex-col border-r border-white/[0.075] bg-[#0b0b0b]", dragging && "bg-white/[0.035]")}
+      id="library-panel"
+      className={cn("relative flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-white/[0.075] bg-[#0b0b0b]", dragging && "bg-white/[0.035]")}
       onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
       onDragOver={(event) => event.preventDefault()}
       onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false); }}
       onDrop={onDrop}
     >
-      <div className="border-b border-white/[0.075] px-3 py-3">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div>
-            <h2 className="mono-label text-white/78">Media bin</h2>
-            <p className="mt-1 text-[9px] text-white/30">{media.length} fuentes locales</p>
+      <div className="min-w-0 border-b border-white/[0.075] px-3 py-3">
+        <div className="mb-2.5 flex min-w-0 items-center justify-between gap-1.5">
+          <div className="min-w-0 flex-1">
+            <h2 className="mono-label truncate text-white/78" title={`Biblioteca · ${trackName}`}>Biblioteca · {trackName}</h2>
+            <p className="mt-1 truncate text-[9px] text-white/45">{trackMediaIds.length} clips en esta pista</p>
           </div>
-          {media.length > 0 && (
-            <Button variant="ghost" size="icon-sm" title="Vaciar biblioteca" onClick={clearMedia}><Trash2 /></Button>
+          {trackMediaIds.length > 0 && (
+            <Button variant="ghost" size="icon-sm" aria-label={`Vaciar biblioteca de ${trackName}`} title={`Vaciar ${trackName}`} onClick={() => activeTrack && clearMedia(activeTrack.id)}><Trash2 /></Button>
           )}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -112,86 +128,63 @@ export function MediaLibrary() {
         </div>
       </div>
 
-      <div className="border-b border-white/[0.075] p-2.5">
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-white/28" />
+      <div className="min-w-0 border-b border-white/[0.075] p-2.5">
+        <div className="relative min-w-0">
+          <Search className="absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-white/40" />
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            aria-label={`Buscar en la biblioteca de ${trackName}`}
             placeholder="Buscar clip..."
-            className="h-8 w-full rounded-md border border-white/8 bg-white/[0.025] pl-8 pr-7 text-[10px] text-white/76 outline-none placeholder:text-white/22 focus:border-white/20"
+            className="h-9 w-full min-w-0 rounded-md border border-white/10 bg-white/[0.025] pl-8 pr-7 text-[12px] text-white/85 outline-none placeholder:text-white/45 focus:border-white/30"
           />
-          {search && <button type="button" onClick={() => setSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"><X className="size-3" /></button>}
+          {search && <button type="button" aria-label="Borrar búsqueda" onClick={() => setSearch("")} className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center text-white/45 hover:text-white"><X className="size-3.5" /></button>}
         </div>
       </div>
 
-      <div className="flex items-center border-b border-white/[0.075] p-1.5">
-        {(["a", "b"] as const).map((deck) => (
-          <button
-            type="button"
-            key={deck}
-            onClick={() => setActiveDeck(deck)}
-            className={cn("h-7 flex-1 rounded text-[9px] font-bold tracking-[0.2em] transition", activeDeck === deck ? "bg-white text-black" : "text-white/36 hover:bg-white/5 hover:text-white/68")}
-          >
-            TARGET {deck.toUpperCase()}
-          </button>
-        ))}
-      </div>
+      <p className="library-hint">Importa una carpeta para esta pista. Selecciona otra pista para ver su biblioteca.</p>
 
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="library-scroll min-h-0 min-w-0 flex-1">
         {filtered.length ? (
-          <div className="p-1.5">
+          <div className="min-w-0 p-1.5">
             {filtered.map((item, index) => {
               const Icon = mediaIcon(item.kind);
-              const onA = deckA.mediaId === item.id;
-              const onB = deckB.mediaId === item.id;
+              const isSelected = activeTrack?.deck.mediaId === item.id;
               return (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => assignMedia(activeDeck, item.id)}
-                  onKeyDown={(event) => { if (event.key === "Enter") assignMedia(activeDeck, item.id); }}
-                  className={cn(
-                    "group mb-0.5 flex h-11 items-center gap-2 rounded px-2 text-left outline-none transition hover:bg-white/[0.055] focus-visible:ring-1 focus-visible:ring-white/35",
-                    (onA || onB) && "bg-white/[0.045]",
-                  )}
-                >
-                  <div className={cn("flex size-7 shrink-0 items-center justify-center rounded border border-white/8 bg-black text-white/32", (onA || onB) && "border-white/20 text-white/72")}>
-                    <Icon className="size-3.5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[10px] font-medium text-white/69">{item.name}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[8px] uppercase tracking-wide text-white/25">
-                      <span>{String(index + 1).padStart(2, "0")}</span>
-                      <span>·</span>
-                      <span>{item.kind}</span>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    {onA && <span className="flex size-4 items-center justify-center rounded-sm bg-white text-[8px] font-black text-black">A</span>}
-                    {onB && <span className="flex size-4 items-center justify-center rounded-sm border border-white/35 text-[8px] font-black text-white">B</span>}
-                    <button type="button" onClick={(event) => { event.stopPropagation(); removeMedia(item.id); }} className="ml-0.5 hidden text-white/22 hover:text-white/72 group-hover:block"><X className="size-3" /></button>
-                  </div>
+                <div key={item.id} className={cn("media-item-row group mb-0.5 flex h-11 min-w-0 items-center gap-1 rounded px-1.5 transition hover:bg-white/[0.055]", isSelected && "bg-white/[0.045]")}>
+                  <button type="button" onClick={() => assignMedia(activeDeck, item.id)} className="media-item-select flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-1 focus-visible:ring-white/35" aria-pressed={isSelected}>
+                    <span className={cn("flex size-7 shrink-0 items-center justify-center rounded border border-white/8 bg-black text-white/55", isSelected && "border-white/30 text-white/90")}>
+                      <Icon className="size-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1 overflow-hidden">
+                      <span className="block truncate text-[10px] font-medium text-white/85" title={item.name}>{item.name}</span>
+                      <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[8px] uppercase tracking-wide text-white/45">
+                        <span>{String(index + 1).padStart(2, "0")}</span><span>·</span><span>{item.kind}</span>
+                      </span>
+                    </span>
+                    {isSelected && <span className="track-active-badge">ACTIVA</span>}
+                  </button>
+                  <button type="button" aria-label={`Quitar ${item.name} de ${trackName}`} title="Quitar de esta pista" onClick={() => activeTrack && removeMedia(item.id, activeTrack.id)} className="media-item-remove flex size-8 shrink-0 items-center justify-center rounded text-white/45 hover:text-white/90">
+                    <X className="size-3.5" />
+                  </button>
                 </div>
               );
             })}
           </div>
         ) : (
-          <div className="flex h-64 flex-col items-center justify-center px-7 text-center">
-            <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-dashed border-white/16 text-white/27"><Files className="size-4" /></div>
-            <p className="text-[10px] font-medium text-white/45">Sin señal cargada</p>
-            <p className="mt-1.5 text-[9px] leading-relaxed text-white/24">Arrastra media aquí o importa una carpeta de loops.</p>
+          <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
+            <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-dashed border-white/24 text-white/45"><Files className="size-4" /></div>
+            <p className="text-[12px] font-medium text-white/70">{search ? "Sin resultados" : `Sin medios en ${trackName}`}</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-white/50">{search ? "Prueba con otro nombre." : "Arrastra medios aquí o importa una carpeta para esta pista."}</p>
           </div>
         )}
       </ScrollArea>
 
       {dragging && (
-        <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-md border border-dashed border-white/40 bg-black/82 backdrop-blur-sm">
-          <div className="text-center"><Plus className="mx-auto mb-2 size-5 text-white/70" /><p className="mono-label text-white/75">Soltar en media bin</p></div>
+        <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-md border border-dashed border-white/50 bg-black/90 backdrop-blur-sm">
+          <div className="text-center"><Plus className="mx-auto mb-2 size-5 text-white/85" /><p className="mono-label text-white/85">Soltar en {trackName}</p></div>
         </div>
       )}
     </aside>
   );
 }
-

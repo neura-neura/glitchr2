@@ -3,9 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import { isTauri } from "@/lib/utils";
 import { useAppStore } from "@/store/use-app-store";
-import type { AudioBand, AudioDevice } from "@/types";
+import type { AudioBand, AudioDevice, SpectralAudio } from "@/types";
 
 interface BackendAudioSnapshot {
+  spectral?: SpectralAudio;
+  motionLevel?: number;
+  peakIntensity?: number;
   level: number;
   inputRms: number;
   bandRms: number;
@@ -70,11 +73,19 @@ export function useAudioEngine(enabled = true) {
       if (disposed || !audioEnabled.current) return;
       const bands = { low: 0, mid: 0, high: 0 };
       bands[selectedBand.current] = payload.level;
+      if (payload.spectral) {
+        bands.low = payload.spectral.low.energy;
+        bands.mid = payload.spectral.mid.energy;
+        bands.high = payload.spectral.high.energy;
+      }
       setAudioMeter({
         level: payload.level,
         rms: payload.inputRms,
         ...bands,
+        spectral: payload.spectral,
         peak: payload.peak,
+        motionLevel: payload.motionLevel ?? payload.level,
+        peakIntensity: payload.peakIntensity ?? payload.level,
         deviceName: payload.deviceName,
         error: payload.error,
         timestamp: payload.capturedAtMs,

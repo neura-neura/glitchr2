@@ -1,3 +1,4 @@
+import { version } from "../../../package.json";
 import { Info, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -10,7 +11,7 @@ export function AboutDialog() {
         <DialogHeader>
           <div className="mb-3 flex size-10 items-center justify-center rounded bg-white text-lg font-black text-black">G</div>
           <DialogTitle>Glitchr · Live Visual Engine</DialogTitle>
-          <DialogDescription>Versión 2.0.0 · instrumento audiovisual local para performance y VJing.</DialogDescription>
+          <DialogDescription>Versión {version} · instrumento audiovisual local para performance y VJing.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-[9px] leading-relaxed text-white/43">
           <div className="flex gap-2 rounded border border-white/8 bg-white/[0.025] p-3">

@@ -7,6 +7,7 @@
     "core:default",
     "core:webview:allow-create-webview-window",
     "core:window:allow-set-focus",
+    "core:window:allow-is-fullscreen",
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-position",
     "core:window:allow-set-size",
@@ -14,6 +15,24 @@
     "dialog:default",
     "fs:default",
     "fs:allow-write-file",
+    "fs:allow-open",
+    "fs:allow-write",
+    "fs:allow-read",
+    "fs:allow-read-text-file",
+    "fs:allow-write-text-file",
+    "fs:allow-seek",
+    "fs:allow-copy-file",
+    "fs:allow-mkdir",
+    "fs:allow-remove",
+    "fs:allow-read-dir",
+    "fs:allow-stat",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$APPCACHE/glitchr-recordings" },
+        { "path": "$APPCACHE/glitchr-recordings/**" }
+      ]
+    },
     "window-state:default"
   ]
 }

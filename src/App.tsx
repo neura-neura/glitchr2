@@ -5,25 +5,24 @@ import { OutputView } from "@/components/output/output-view";
 import { StatusBar } from "@/components/shell/status-bar";
 import { TopBar } from "@/components/shell/top-bar";
 import { StageWorkspace, type StageWorkspaceHandle } from "@/components/stage/stage-workspace";
+import { ResizableStudioLayout } from "@/components/shell/resizable-studio-layout";
 import { FACTORY_PRESETS } from "@/lib/constants";
 import { toggleOutputFullscreen } from "@/lib/desktop";
 import { useAudioEngine } from "@/hooks/use-audio-engine";
 import { useAutoCuts } from "@/hooks/use-auto-cuts";
-import { usePerformanceSync } from "@/hooks/use-performance-sync";
 import { useAppStore } from "@/store/use-app-store";
 import { usePerformanceControls, type MidiVisualParameter, type PresetSlot } from "@/features/control";
 
 function OperatorApp() {
   const stageRef = useRef<StageWorkspaceHandle>(null);
-  usePerformanceSync(false);
   useAudioEngine(true);
   useAutoCuts(true);
 
   const actions = useMemo(() => ({
     togglePlayback: () => {
       const state = useAppStore.getState();
-      const deck = state.activeDeck === "a" ? state.deckA : state.deckB;
-      state.patchDeck(state.activeDeck, { playing: !deck.playing });
+      const track = state.tracks.find((candidate) => candidate.id === state.activeDeck);
+      if (track) state.patchDeck(track.id, { playing: !track.deck.playing });
     },
     recallPreset: (slot: PresetSlot) => {
       const state = useAppStore.getState();
@@ -31,7 +30,7 @@ function OperatorApp() {
       const preset = presets[slot - 1];
       if (preset) { state.applyPreset(preset); state.setStatus(`LOOK ${slot} · ${preset.name}`); }
     },
-    selectDeck: (deck: "a" | "b") => useAppStore.getState().setActiveDeck(deck),
+    selectDeck: (deck: string) => useAppStore.getState().setActiveDeck(deck),
     nudgeCrossfader: (delta: number) => {
       const state = useAppStore.getState();
       state.setCrossfader(state.crossfader + delta);
@@ -56,13 +55,13 @@ function OperatorApp() {
   const controls = usePerformanceControls({ actions, midi: { autoConnect: false } });
 
   return (
-    <div className="app-noise flex size-full flex-col">
+    <div className="studio-app flex size-full flex-col">
       <TopBar midi={controls.midi} />
-      <main className="grid min-h-0 flex-1 grid-cols-[236px_minmax(0,1fr)_302px]">
-        <MediaLibrary />
-        <StageWorkspace ref={stageRef} />
-        <InspectorPanel />
-      </main>
+      <ResizableStudioLayout
+        library={<MediaLibrary />}
+        stage={<StageWorkspace ref={stageRef} />}
+        inspector={<InspectorPanel />}
+      />
       <StatusBar />
     </div>
   );

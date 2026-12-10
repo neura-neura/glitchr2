@@ -3,14 +3,14 @@
 ## Runtime boundaries
 
 The operator React tree owns controls, library metadata, presets and telemetry.
-It never receives decoded frame buffers from Rust. Each output window owns a
-`VisualEngine` instance with independent media elements and GPU textures.
+The preview owns the `VisualEngine`, media decoders and GPU textures. WASAPI
+snapshots arrive from Rust and drive the operator's audio reactions.
 
-`BroadcastChannel` separates durable structural state from small realtime meter
-updates. A second channel synchronizes media clocks and provides an
-online/ready/unready handshake, so Auto Cut never puts a deck on-air before both
-the preview and an open Output window have decoded it. WASAPI snapshots are
-emitted from Rust and folded into the realtime stream.
+The output window presents the final preview surface. At up to 1080p, an
+asynchronous WebGL readback sends pixels through `BroadcastChannel`, with no
+more than two frames in transit. Larger frames and environments that cannot
+use direct transfer use a local video connection. Output never opens its own
+media library or runs the effects again.
 
 ## Realtime GPU path
 

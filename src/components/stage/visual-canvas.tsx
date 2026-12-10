@@ -1,179 +1,168 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { GLITCHR_SEEK_RANDOM_EVENT } from "@/lib/media-random";
+import { publishOutput } from "@/lib/output-mirror";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/use-app-store";
 import {
   GLITCHR_DECK_READY_EVENT,
   GLITCHR_DECK_UNREADY_EVENT,
-  GLITCHR_OUTPUT_CONNECTION_EVENT,
-  GLITCHR_OUTPUT_DECK_READY_EVENT,
-  GLITCHR_OUTPUT_DECK_UNREADY_EVENT,
+  GLITCHR_TRACK_CUT_EVENT,
+  GLITCHR_TRACK_CUT_READY_EVENT,
+  GLITCHR_TRACK_CUT_CANCEL_EVENT,
   VisualEngine,
   type DeckReadySignal,
-  type EnginePlaybackSnapshot,
+  type EngineSnapshot,
+  type TrackCutSignal,
 } from "@/engine/visual-engine";
 
-const PLAYBACK_CHANNEL = "glitchr-engine-playback-v1";
-
-type PlaybackChannelMessage =
-  | { type: "request-playback" }
-  | { type: "request-output-state" }
-  | { type: "output-online" }
-  | { type: "output-offline" }
-  | { type: "output-ready"; payload: DeckReadySignal }
-  | { type: "output-unready"; payload: DeckReadySignal }
-  | { type: "playback"; payload: EnginePlaybackSnapshot };
+const createEngineSnapshot = (state: ReturnType<typeof useAppStore.getState>, mediaById: Map<string, ReturnType<typeof useAppStore.getState>["media"][number]>): EngineSnapshot => ({
+  tracks: state.tracks,
+  chaos: state.chaos,
+  mediaById,
+  mediaA: state.deckA.mediaId ? mediaById.get(state.deckA.mediaId) ?? null : null,
+  mediaB: state.deckB.mediaId ? mediaById.get(state.deckB.mediaId) ?? null : null,
+  deckA: state.deckA,
+  deckB: state.deckB,
+  crossfader: state.crossfader,
+  visual: state.visual,
+  overlay: state.overlay,
+  audio: state.audioMeter,
+  output: state.output,
+  subtitleSettings: state.subtitleSettings,
+  subtitleClock: state.subtitleClock,
+});
 
 interface VisualCanvasProps {
-  mode?: "preview" | "output";
   className?: string;
+  onFrame?: (canvas: HTMLCanvasElement) => void;
 }
 
-export const VisualCanvas = forwardRef<HTMLCanvasElement, VisualCanvasProps>(({ mode = "preview", className }, forwardedRef) => {
+export const STUTTER_EVENT = "glitchr:stutter";
+
+export const VisualCanvas = forwardRef<HTMLCanvasElement, VisualCanvasProps>(({ className, onFrame }, forwardedRef) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<VisualEngine | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const {
-    media,
-    deckA,
-    deckB,
-    crossfader,
-    visual,
-    overlay,
-    audioMeter,
-    output,
-    setEngineStats,
-    setStatus,
-  } = useAppStore();
+  const output = useAppStore(useShallow((state) => state.output));
+  const setEngineStats = useAppStore((state) => state.setEngineStats);
+  const setStatus = useAppStore((state) => state.setStatus);
 
   useImperativeHandle(forwardedRef, () => canvasRef.current as HTMLCanvasElement, []);
 
-  const mediaA = useMemo(() => media.find((item) => item.id === deckA.mediaId) ?? null, [media, deckA.mediaId]);
-  const mediaB = useMemo(() => media.find((item) => item.id === deckB.mediaId) ?? null, [media, deckB.mediaId]);
-
   useEffect(() => {
+    // Clear errors from an older engine instance when this canvas is remounted.
+    setError(null);
     const canvas = canvasRef.current;
     if (!canvas) return;
-    let channel: BroadcastChannel | null = null;
-    let publishTimer = 0;
     let engine: VisualEngine | null = null;
-    const publishPlayback = () => {
-      if (!channel || !engine || mode !== "preview") return;
-      try {
-        channel.postMessage({ type: "playback", payload: engine.getPlaybackSnapshot() } satisfies PlaybackChannelMessage);
-      } catch {
-        // Playback sync is optional; rendering must survive a disabled BroadcastChannel.
-      }
+    let mirror: ReturnType<typeof publishOutput> | undefined;
+    let unsubscribeStore: (() => void) | null = null;
+    const onStutter = (event: Event) => {
+      const { active, rate } = (event as CustomEvent<{ active: boolean; rate: number }>).detail;
+      engine?.setStutter(active, rate);
+    };
+    const onTrackCut = (event: Event) => {
+      const signal = (event as CustomEvent<TrackCutSignal>).detail;
+      if (signal?.deck && signal.mediaId) engine?.prepareTrackCut(signal.deck, signal.mediaId, signal.preload, signal.reserve, signal.promote);
+    };
+    const onTrackCutCancel = (event: Event) => {
+      const detail = (event as CustomEvent<{ deck: string }>).detail;
+      if (detail?.deck) engine?.cancelTrackCut(detail.deck);
+    };
+    const dispose = () => {
+      window.removeEventListener(STUTTER_EVENT, onStutter);
+      window.removeEventListener(GLITCHR_TRACK_CUT_EVENT, onTrackCut);
+      window.removeEventListener(GLITCHR_TRACK_CUT_CANCEL_EVENT, onTrackCutCancel);
+      unsubscribeStore?.();
+      mirror?.dispose();
+      engine?.destroy();
+      engineRef.current = null;
     };
     try {
-      const qualityScale = 1;
       if (typeof BroadcastChannel !== "undefined") {
-        try {
-          channel = new BroadcastChannel(PLAYBACK_CHANNEL);
-        } catch {
-          channel = null;
-        }
+        mirror = publishOutput(canvas, () => {
+          const state = useAppStore.getState();
+          return {
+            safeArea: state.output.safeArea, showHud: state.output.showHud,
+            level: state.output.showHud ? state.audioMeter.level : 0,
+            dither: state.visual.ditherMode, crossfader: state.crossfader,
+          };
+        });
       }
       engine = new VisualEngine(canvas, {
-        qualityScale,
-        preserveDrawingBuffer: mode === "preview",
-        playbackRole: mode === "preview" ? "leader" : "follower",
-        onStats: mode === "preview" ? setEngineStats : undefined,
+        preserveDrawingBuffer: true,
+        desynchronized: false,
+        playbackRole: "leader",
+        enableStutter: true,
+        onFrame: (surface) => {
+          onFrame?.(surface);
+          mirror?.frame(useAppStore.getState().output.fps);
+        },
+        onStats: setEngineStats,
         onError: (message) => {
           setError(message);
-          if (mode === "preview") setStatus(message);
+          setStatus(message);
         },
         onDeckReady: (signal: DeckReadySignal) => {
-          if (mode === "preview") {
-            window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_DECK_READY_EVENT, { detail: signal }));
-            publishPlayback();
-          } else {
-            try {
-              channel?.postMessage({ type: "output-ready", payload: signal } satisfies PlaybackChannelMessage);
-            } catch {
-              // The clean output remains usable if its optional sync channel closes.
-            }
-          }
+          window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_DECK_READY_EVENT, { detail: signal }));
         },
         onDeckUnavailable: (signal: DeckReadySignal) => {
-          if (mode === "preview") {
-            window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_DECK_UNREADY_EVENT, { detail: signal }));
-          } else {
-            try {
-              channel?.postMessage({ type: "output-unready", payload: signal } satisfies PlaybackChannelMessage);
-            } catch {
-              // The clean output remains usable if its optional sync channel closes.
-            }
-          }
+          window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_DECK_UNREADY_EVENT, { detail: signal }));
+        },
+        onTrackCutReady: (signal: TrackCutSignal) => {
+          window.dispatchEvent(new CustomEvent<TrackCutSignal>(GLITCHR_TRACK_CUT_READY_EVENT, { detail: signal }));
         },
       });
       engineRef.current = engine;
+      window.addEventListener(STUTTER_EVENT, onStutter);
       engine.start();
 
-      if (channel && mode === "preview") {
-        channel.onmessage = (event: MessageEvent<PlaybackChannelMessage>) => {
-          if (event.data?.type === "request-playback") publishPlayback();
-          else if (event.data?.type === "output-ready") {
-            window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_OUTPUT_DECK_READY_EVENT, { detail: event.data.payload }));
-          } else if (event.data?.type === "output-unready") {
-            window.dispatchEvent(new CustomEvent<DeckReadySignal>(GLITCHR_OUTPUT_DECK_UNREADY_EVENT, { detail: event.data.payload }));
-          } else if (event.data?.type === "output-online" || event.data?.type === "output-offline") {
-            window.dispatchEvent(new CustomEvent<boolean>(GLITCHR_OUTPUT_CONNECTION_EVENT, { detail: event.data.type === "output-online" }));
-          }
-        };
-        publishTimer = window.setInterval(publishPlayback, 250);
-        publishPlayback();
-        try {
-          channel.postMessage({ type: "request-output-state" } satisfies PlaybackChannelMessage);
-        } catch {
-          // Presence handshake is optional.
+      let mediaItems: ReturnType<typeof useAppStore.getState>["media"] | null = null;
+      let mediaById = new Map<string, ReturnType<typeof useAppStore.getState>["media"][number]>();
+      const updateFromStore = (state: ReturnType<typeof useAppStore.getState>) => {
+        if (state.media !== mediaItems) {
+          mediaItems = state.media;
+          mediaById = new Map(state.media.map((item) => [item.id, item]));
         }
-      } else if (channel) {
-        channel.onmessage = (event: MessageEvent<PlaybackChannelMessage>) => {
-          if (event.data?.type === "playback") engine?.applyPlaybackSnapshot(event.data.payload);
-          else if (event.data?.type === "request-output-state") {
-            channel?.postMessage({ type: "output-online" } satisfies PlaybackChannelMessage);
-          }
-        };
-        try {
-          channel.postMessage({ type: "output-online" } satisfies PlaybackChannelMessage);
-          channel.postMessage({ type: "request-playback" } satisfies PlaybackChannelMessage);
-        } catch {
-          channel.close();
-          channel = null;
-        }
-      }
-
-      return () => {
-        window.clearInterval(publishTimer);
-        if (mode === "output") {
-          try {
-            channel?.postMessage({ type: "output-offline" } satisfies PlaybackChannelMessage);
-          } catch {
-            // Channel is already unavailable.
-          }
-        }
-        channel?.close();
-        engine?.destroy();
-        engineRef.current = null;
+        engine?.update(createEngineSnapshot(state, mediaById));
       };
+      updateFromStore(useAppStore.getState());
+      window.addEventListener(GLITCHR_TRACK_CUT_EVENT, onTrackCut);
+      window.addEventListener(GLITCHR_TRACK_CUT_CANCEL_EVENT, onTrackCutCancel);
+      unsubscribeStore = useAppStore.subscribe((state, previous) => {
+        if (
+          state.media !== previous.media
+          || state.deckA !== previous.deckA
+          || state.deckB !== previous.deckB
+          || state.tracks !== previous.tracks
+          || state.crossfader !== previous.crossfader
+          || state.visual !== previous.visual
+          || state.overlay !== previous.overlay
+          || state.chaos !== previous.chaos
+          || state.audioMeter !== previous.audioMeter
+          || state.output !== previous.output
+          || state.subtitleSettings !== previous.subtitleSettings
+          || state.subtitleClock !== previous.subtitleClock
+        ) updateFromStore(state);
+      });
+
+      return dispose;
     } catch (cause) {
-      window.clearInterval(publishTimer);
-      if (mode === "output") {
-        try {
-          channel?.postMessage({ type: "output-offline" } satisfies PlaybackChannelMessage);
-        } catch {
-          // Channel is already unavailable.
-        }
-      }
-      channel?.close();
-      engine?.destroy();
+      dispose();
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [mode, setEngineStats, setStatus]);
+  }, [onFrame, setEngineStats, setStatus]);
 
   useEffect(() => {
-    engineRef.current?.update({ mediaA, mediaB, deckA, deckB, crossfader, visual, overlay, audio: audioMeter, output });
-  }, [mediaA, mediaB, deckA, deckB, crossfader, visual, overlay, audioMeter, output]);
+    const onSeek = (event: Event) => {
+      const detail = (event as CustomEvent<{ deck: string; mediaId: string }>).detail;
+      if (detail?.deck && detail.mediaId) void engineRef.current?.seekRandom(detail.deck, detail.mediaId);
+    };
+    window.addEventListener(GLITCHR_SEEK_RANDOM_EVENT, onSeek);
+    return () => window.removeEventListener(GLITCHR_SEEK_RANDOM_EVENT, onSeek);
+  }, []);
+
 
   return (
     <div className={cn("relative size-full overflow-hidden bg-black", className)}>
@@ -183,11 +172,7 @@ export const VisualCanvas = forwardRef<HTMLCanvasElement, VisualCanvasProps>(({ 
           <div className="absolute inset-[5%] border border-white/8" />
         </div>
       )}
-      {output.showHud && (
-        <div className="pointer-events-none absolute bottom-4 left-4 rounded-sm bg-black/65 px-2 py-1 font-mono text-[9px] tracking-wider text-white/68 backdrop-blur-sm">
-          {Math.round(audioMeter.level * 100).toString().padStart(3, "0")} AUDIO · {visual.ditherMode.toUpperCase()} · A/B {Math.round(crossfader * 100)}
-        </div>
-      )}
+      {output.showHud && <VisualHud />}
       {error && (
         <div className="absolute inset-x-6 bottom-6 rounded border border-red-400/30 bg-black/88 p-3 text-center text-[11px] text-red-200">
           {error}
@@ -197,3 +182,16 @@ export const VisualCanvas = forwardRef<HTMLCanvasElement, VisualCanvasProps>(({ 
   );
 });
 VisualCanvas.displayName = "VisualCanvas";
+
+function VisualHud() {
+  const { level, ditherMode, crossfader } = useAppStore(useShallow((state) => ({
+    level: state.audioMeter.level,
+    ditherMode: state.visual.ditherMode,
+    crossfader: state.crossfader,
+  })));
+  return (
+    <div className="pointer-events-none absolute bottom-4 left-4 rounded-sm bg-black/65 px-2 py-1 font-mono text-[9px] tracking-wider text-white/68 backdrop-blur-sm">
+      {Math.round(level * 100).toString().padStart(3, "0")} AUDIO · {ditherMode.toUpperCase()} · A/B {Math.round(crossfader * 100)}
+    </div>
+  );
+}

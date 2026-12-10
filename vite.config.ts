@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   clearScreen: false,
@@ -19,6 +19,7 @@ export default defineConfig({
         manualChunks: (id) => {
           if (id.includes("node_modules/@radix-ui") || id.includes("node_modules/@floating-ui")) return "ui-runtime";
           if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) return "react-runtime";
+          if (id.includes("node_modules/mediabunny")) return "media-codecs";
           if (id.includes("node_modules")) return "vendor";
           return undefined;
         },

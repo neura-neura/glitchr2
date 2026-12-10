@@ -1,5 +1,6 @@
 mod audio;
 mod media;
+mod recording;
 
 use audio::AudioService;
 use tauri::Manager;
@@ -18,6 +19,9 @@ pub fn run() {
             audio::start_audio_monitor,
             audio::update_audio_monitor,
             audio::stop_audio_monitor,
+            audio::start_audio_recording,
+            audio::stop_audio_recording,
+            recording::finalize_recording,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main"

@@ -40,6 +40,18 @@ const itemFromPath = (path: string): MediaItem => {
   };
 };
 
+async function chooseBrowserFiles(accept: string, multiple: boolean): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = accept; input.multiple = multiple;
+    input.style.display = "none";
+    const finish = (files: File[]) => { input.remove(); resolve(files); };
+    input.onchange = () => finish(Array.from(input.files ?? []));
+    input.addEventListener("cancel", () => finish([]), { once: true });
+    document.body.append(input); input.click();
+  });
+}
+
 export async function chooseMediaFolder(): Promise<MediaItem[]> {
   if (!isTauri()) throw new Error("La selección de carpetas está disponible en la aplicación de escritorio.");
   const path = await open({ directory: true, multiple: false, title: "Seleccionar biblioteca visual" });
@@ -56,7 +68,10 @@ export async function chooseMediaFolder(): Promise<MediaItem[]> {
 }
 
 export async function chooseMediaFiles(): Promise<MediaItem[]> {
-  if (!isTauri()) throw new Error("Usa arrastrar y soltar en modo navegador.");
+  if (!isTauri()) {
+    const files = await chooseBrowserFiles("video/*,image/*", true);
+    return files.map((file) => ({ id: crypto.randomUUID(), path: URL.createObjectURL(file), name: file.name, kind: file.type.startsWith("video/") ? "video" : "image", sizeBytes: file.size }));
+  }
   const paths = await open({
     multiple: true,
     directory: false,
@@ -72,14 +87,29 @@ export async function chooseMediaFiles(): Promise<MediaItem[]> {
 }
 
 export async function chooseOverlay(): Promise<string | null> {
-  if (!isTauri()) throw new Error("La selección de PNG está disponible en la aplicación de escritorio.");
+  if (!isTauri()) {
+    const [file] = await chooseBrowserFiles("video/*,image/*", false);
+    return file ? `${URL.createObjectURL(file)}#${file.name}` : null;
+  }
   const path = await open({
     multiple: false,
     directory: false,
-    title: "Seleccionar máscara o logo",
-    filters: [{ name: "Máscara", extensions: ["png", "webp"] }],
+    title: "Seleccionar imagen o video para la capa",
+    filters: [{ name: "Imagen o video", extensions: [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS] }],
   });
   return typeof path === "string" ? path : null;
+}
+
+export async function chooseRecordingSong(): Promise<{ path: string; name: string } | null> {
+  if (!isTauri()) {
+    const [file] = await chooseBrowserFiles("audio/*", false);
+    return file ? { path: URL.createObjectURL(file), name: file.name } : null;
+  }
+  const path = await open({
+    multiple: false, directory: false, title: "Seleccionar canción para la grabación",
+    filters: [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "webm"] }],
+  });
+  return typeof path === "string" ? { path, name: basename(path) } : null;
 }
 
 export async function openOutputWindow(focus = true) {
@@ -114,7 +144,8 @@ export async function openOutputWindow(focus = true) {
     ...(placement ?? { width: 1280, height: 720, center: true }),
     minWidth: 640,
     minHeight: 360,
-    decorations: false,
+    // Use the operating system's title bar for reliable mouse dragging.
+    decorations: true,
     resizable: true,
     visible: true,
     focus,
@@ -189,10 +220,6 @@ export async function cycleOutputMonitor() {
   await output.setSize(new PhysicalSize(bounds.size.width, bounds.size.height));
   if (wasFullscreen) await output.setFullscreen(true);
   await output.show();
-}
-
-export async function startCurrentWindowDrag() {
-  if (isTauri()) await getCurrentWindow().startDragging();
 }
 
 export async function toggleCurrentFullscreen() {
